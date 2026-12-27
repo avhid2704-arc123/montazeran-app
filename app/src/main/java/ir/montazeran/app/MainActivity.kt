@@ -2,12 +2,17 @@ package ir.montazeran.app
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -15,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ProgressBar
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.view.WindowCompat
@@ -51,6 +57,21 @@ class MainActivity : AppCompatActivity() {
     private var started = false
     private var lastBackAt = 0L
     private var backBusy = false
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    // نتیجهٔ انتخاب فایل از دستگاه (عکس، صدا، PDF و ...)
+    private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = fileCallback ?: return@registerForActivityResult
+        fileCallback = null
+        val data = res.data
+        val uris: Array<Uri>? = when {
+            res.resultCode != RESULT_OK || data == null -> null
+            data.clipData != null -> Array(data.clipData!!.itemCount) { data.clipData!!.getItemAt(it).uri }
+            data.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        cb.onReceiveValue(uris)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,7 +105,8 @@ class MainActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             // بستن همهٔ دسترسی‌های فایل/محتوا برای جلوگیری از خواندن داده‌های دستگاه
             allowFileAccess = false
-            allowContentAccess = false
+            // لازم است تا فایل‌های انتخابی کاربر (content://) خوانده شوند
+            allowContentAccess = true
             @Suppress("DEPRECATION")
             allowFileAccessFromFileURLs = false
             @Suppress("DEPRECATION")
@@ -132,9 +154,56 @@ class MainActivity : AppCompatActivity() {
                 bar.progress = newProgress
                 bar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
+
+            // باز کردن پنجرهٔ انتخاب فایل برای input[type=file]
+            override fun onShowFileChooser(
+                view: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                return try {
+                    fileChooser.launch(Intent.createChooser(intent, "انتخاب فایل"))
+                    true
+                } catch (e: Exception) {
+                    fileCallback = null
+                    callback?.onReceiveValue(null)
+                    false
+                }
+            }
         }
 
+        // چاپ / ذخیرهٔ PDF از طریق سرویس چاپ اندروید
+        web.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun printPage() {
+                runOnUiThread { doPrint() }
+            }
+        }, "Android")
+
         if (savedInstanceState == null) web.loadUrl(APP_URL) else web.restoreState(savedInstanceState)
+    }
+
+    private fun doPrint() {
+        try {
+            val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
+            val adapter = web.createPrintDocumentAdapter("پرونده")
+            pm.print(
+                "پرونده",
+                adapter,
+                PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .build()
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "امکان چاپ در این دستگاه وجود ندارد", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun openExternal(uri: Uri) {
