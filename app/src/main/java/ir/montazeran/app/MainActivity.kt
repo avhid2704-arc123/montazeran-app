@@ -22,13 +22,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        // نشانی برنامهٔ منتشرشده در Google Apps Script
         const val APP_URL = "https://script.google.com/macros/s/AKfycbwFrqH4ndM92NiB6Vk96quCNmyyGDpdvNDkAU-fPLBEZy8diksYwgN3V-Tlwz9qTLEx/exec"
     }
 
     private lateinit var web: WebView
     private lateinit var bar: ProgressBar
-    private var started = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,7 +64,6 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val host = uri.host ?: return false
-                // ورود گوگل داخل WebView توسط گوگل مسدود است؛ با Chrome/Custom Tab باز می‌کنیم
                 return if (host.endsWith("accounts.google.com") || host.endsWith("google.com") && !host.endsWith("script.google.com")) {
                     openExternal(uri); true
                 } else false
@@ -78,6 +75,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 bar.visibility = View.GONE
+                hideGoogleBar()
             }
         }
 
@@ -85,15 +83,31 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 bar.progress = newProgress
                 bar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                if (newProgress >= 80) hideGoogleBar()
             }
         }
 
         if (savedInstanceState == null) web.loadUrl(APP_URL) else web.restoreState(savedInstanceState)
     }
 
+    // نوار هشدار «Google Apps Script ... ساخته شده» را پنهان میکند
+    private fun hideGoogleBar() {
+        val js = "(function(){" +
+            "function hide(){" +
+            "var t=document.getElementById('warning-bar-table');" +
+            "if(t&&t.rows&&t.rows.length){for(var i=0;i<t.rows.length;i++){if(t.rows[i].querySelector('iframe'))continue;t.rows[i].style.display='none';}}" +
+            "var w=document.getElementById('warning');if(w){w.style.display='none';var td=w.parentElement;if(td&&td.tagName==='TD')td.style.display='none';}" +
+            "}" +
+            "if(!document.getElementById('mtz-hide-style')){var st=document.createElement('style');st.id='mtz-hide-style';" +
+            "st.textContent='#warning-bar-table tr:first-child{display:none!important}#warning-bar-table td{padding:0!important;vertical-align:top!important}#warning{display:none!important}';" +
+            "(document.head||document.documentElement).appendChild(st);}" +
+            "hide();new MutationObserver(hide).observe(document.documentElement,{childList:true,subtree:true});setInterval(hide,800);" +
+            "})();"
+        web.evaluateJavascript(js, null)
+    }
+
     private fun openExternal(uri: Uri) {
         try {
-            // ترجیحاً Custom Tab (کوکی مشترک با Chrome → ورود گوگل کار می‌کند)
             val intent = CustomTabsIntent.Builder().build()
             intent.launchUrl(this, uri)
         } catch (e: ActivityNotFoundException) {
